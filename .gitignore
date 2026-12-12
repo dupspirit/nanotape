@@ -1,0 +1,10 @@
+.vscode/
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+
