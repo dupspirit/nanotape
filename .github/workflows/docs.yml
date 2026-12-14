@@ -1,0 +1,48 @@
+name: Deploy Docs
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "docs/**"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Sync docs to server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure SSH
+        env:
+          DOC_HOST: ${{ secrets.DOC_HOST }}
+          DOC_SSH_KEY: ${{ secrets.DOC_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$DOC_SSH_KEY" > ~/.ssh/doc_deploy_key
+          chmod 600 ~/.ssh/doc_deploy_key
+          ssh-keyscan -H "$DOC_HOST" >> ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Sync docs to server
+        env:
+          DOC_HOST: ${{ secrets.DOC_HOST }}
+          DOC_USER: ${{ secrets.DOC_USER }}
+        run: |
+          rsync -avz --delete --delay-updates \
+            --chmod=Du=rwx,Dg=rx,Do=rx,Fu=rw,Fg=r,Fo=r \
+            -e "ssh -i ~/.ssh/doc_deploy_key -o IdentitiesOnly=yes" \
+            --include='*/' --include='*.md' --include='manifest.json' --exclude='*' \
+            --prune-empty-dirs \
+            docs/ "${DOC_USER}@${DOC_HOST}:/srv/www/nanotape-docs/"
+
+      - name: Clean up SSH key
+        if: always()
+        run: rm -f ~/.ssh/doc_deploy_key

@@ -1,0 +1,19 @@
+{
+  "name": "nanotape",
+  "version": "1",
+  "defaultPage": "index",
+  "pages": [
+    {
+      "slug": "index",
+      "title": "Introduction",
+      "file": "index.md",
+      "section": "Overview"
+    },
+    {
+      "slug": "casting",
+      "title": "Casting API",
+      "file": "casting.md",
+      "section": "Reference"
+    }
+  ]
+}
