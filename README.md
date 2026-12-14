@@ -1,3 +1,8 @@
+[![Python Versions](https://img.shields.io/pypi/pyversions/nanotape.svg)](https://pypi.org/project/nanotape/)
+[![Typing](https://img.shields.io/pypi/types/nanotape)](https://pypi.org/project/nanotape/)
+[![PyPI Version](https://img.shields.io/pypi/v/nanotape.svg)](https://pypi.org/project/nanotape/)
+[![Release](https://github.com/dupspirit/nanotape/actions/workflows/release.yml/badge.svg)](https://github.com/dupspirit/nanotape/actions/workflows/release.yml)
+
 `nanotape` is a lightweight Python toolkit that helps data fit as it flows between pipelines.
 
 ## Installation
