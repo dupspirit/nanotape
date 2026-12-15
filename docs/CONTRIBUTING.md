@@ -1,4 +1,4 @@
-# Agent Guidelines
+# Guidelines
 
 - **Keep it robust and straightforward**: Favor simple, direct implementations. Avoid unnecessary abstraction or over-design.
 - **CPython `abi3` only**: Target the Python Limited API (`Py_LIMITED_API`) exclusively to keep cross-platform and cross-version maintenance simple.
@@ -8,5 +8,3 @@
 - **Single source of truth for rules**: Define all `Rule` flags and presets in `csrc/casting/rules.h` (`CASTING_RULE_LIST` / `CASTING_RULES_*`) and export them via `_RULE_DEFS`—never duplicate rule definitions in Python. Keep numeric bit values internal.
 - **Preserve core rule invariants**: `bool` is never accepted by `INT_TO_*` or `NUMERIC_TO_*` (always opt-in via `BOOL_TO_*`), and `ITER_TO_*` excludes `str`, `bytes`, `bytearray`, and `Mapping`.
 - **Keep public surface in sync**: Update `src/nanotape/casting/__init__.pyi`, `docs/casting.md` (and `README.md` if top-level docs change), and tests whenever changing the C API or `Rule` set, and rebuild before running `pytest`.
-
-
