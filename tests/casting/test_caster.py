@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
-from typing import Literal, NamedTuple, TypedDict
+from typing import Literal, NamedTuple, Protocol, TypedDict
 from uuid import UUID
 
 import pytest
@@ -41,6 +42,15 @@ class Color(Enum):
     RED = "red"
 
 
+class _FakeUpload:
+    def __init__(self, filename: str) -> None:
+        self.filename = filename
+
+
+class _NonRuntimeProto(Protocol):
+    def close(self) -> None: ...
+
+
 def test_caster_basics_and_default():
     basic = Caster()
     assert basic.rules == Rule.BASIC
@@ -61,7 +71,7 @@ def test_caster_basics_and_default():
     assert basic.cast("nope", int, default=None) is None
     assert strict_caster.cast("42", int, default=None) is None
     with pytest.raises(TypeError):
-        basic.cast(1, range, default=None)
+        basic.cast(1, Sequence[int], default=None)
     with pytest.raises(TypeError):
         basic.cast(42, int, default="0")  # type: ignore[call-overload]
     with pytest.raises(TypeError):
@@ -212,12 +222,13 @@ def test_caster_construction_and_signature():
         basic.validate("42")  # type: ignore[call-arg]
     with pytest.raises(TypeError):
         basic.cast("42")  # type: ignore[call-arg]
-    with pytest.raises(TypeError):
-        basic.validate(1, range)
-    with pytest.raises(TypeError):
-        basic.cast(1, range)
-    with pytest.raises(TypeError):
-        basic.cast(1, range, default=None)
+    for bad_typ in (Sequence[int], _NonRuntimeProto, callable):
+        with pytest.raises(TypeError):
+            basic.validate(1, bad_typ)
+        with pytest.raises(TypeError):
+            basic.cast(1, bad_typ)
+        with pytest.raises(TypeError):
+            basic.cast(1, bad_typ, default=None)
 
 
 def test_caster_high_bits_and_repr_decomposition():
@@ -296,6 +307,9 @@ def test_caster_alignment_extended_and_exceptions():
         (datetime(2026, 12, 4, 15, 30), time),
         ("PT30S", timedelta),
         (True, int | bool),
+        (_FakeUpload("a.txt"), _FakeUpload),
+        ("a.txt", _FakeUpload),
+        ([_FakeUpload("a.txt")], list[_FakeUpload]),
     ]
     rule_sets = (
         Rule.NONE,

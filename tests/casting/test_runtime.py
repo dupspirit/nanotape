@@ -141,6 +141,32 @@ def test_recursive_namedtuple_gc_collectible():
     assert ref() is None
 
 
+def test_arbitrary_class_unhashable_metaclass_and_gc():
+    class UnhashableMeta(type):
+        __hash__ = None  # type: ignore[assignment]
+
+    class UnhashableClass(metaclass=UnhashableMeta):
+        pass
+
+    obj = UnhashableClass()
+    caster = Caster(Rule.BASIC)
+    for _ in range(5):
+        assert validate(obj, UnhashableClass) is True
+        assert validate(1, UnhashableClass) is False
+        assert cast(obj, UnhashableClass) is obj
+        assert caster.validate(obj, UnhashableClass) is True
+        assert caster.cast(obj, UnhashableClass) is obj
+
+    class LocalCustom:
+        pass
+
+    spec = compile_spec(LocalCustom)
+    ref = weakref.ref(LocalCustom)
+    del spec, LocalCustom
+    gc.collect()
+    assert ref() is None
+
+
 # ---------------------------------------------------------------------------
 # Recursion depth protection (Py_EnterRecursiveCall)
 # ---------------------------------------------------------------------------

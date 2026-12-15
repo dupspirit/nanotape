@@ -487,7 +487,8 @@ casting_cast_spec(PyObject *obj, const CastingSpec *spec,
     if (casting_rules_any(rules, CASTING_R_ENUM_TO_VALUE) &&
         spec->kind != SPEC_ANY &&
         spec->kind != SPEC_UNION &&
-        spec->kind != SPEC_CONSTRAINED) {
+        spec->kind != SPEC_CONSTRAINED &&
+        spec->kind != SPEC_INSTANCE) {
         int is_enum = casting_is_stdlib_instance(obj, casting_str_enum_mod, casting_str_Enum_cls);
         if (is_enum < 0) {
             Py_LeaveRecursiveCall();
@@ -616,6 +617,16 @@ casting_cast_spec(PyObject *obj, const CastingSpec *spec,
                     Py_DECREF(val);
                     result = NULL;
                 }
+            }
+            break;
+        }
+        case SPEC_INSTANCE: {
+            int is_inst = PyObject_IsInstance(obj, spec->data.instance.cls);
+            if (is_inst > 0) {
+                Py_INCREF(obj);
+                result = obj;
+            } else if (is_inst == 0) {
+                casting_err_set_spec(err, spec, obj);
             }
             break;
         }

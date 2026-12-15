@@ -291,6 +291,14 @@ format_spec_name(const CastingSpec *spec, int depth)
         }
         case SPEC_CONSTRAINED:
             return format_spec_name(spec->data.constrained.inner, depth + 1);
+        case SPEC_INSTANCE: {
+            PyObject *name = PyObject_GetAttrString(spec->data.instance.cls, "__name__");
+            if (name != NULL) {
+                return name;
+            }
+            PyErr_Clear();
+            return PyUnicode_FromString("value");
+        }
     }
     return PyUnicode_FromString("value");
 }

@@ -58,6 +58,16 @@ def _is_namedtuple_type(typ: Any) -> bool:
     return isinstance(fields, tuple) and all(isinstance(f, str) for f in fields)
 
 
+def _is_supported_instance_type(typ: Any) -> bool:
+    if not isinstance(typ, type):
+        return False
+    if typ is typing.Generic:
+        return False
+    if getattr(typ, "_is_protocol", False) and not getattr(typ, "_is_runtime_protocol", False):
+        return False
+    return True
+
+
 def _wrap_constrained(
     inner_spec: _core.Spec, metadata: list[Any], inner_type: Any
 ) -> _core.Spec:
@@ -212,13 +222,18 @@ def _compile_stdlib(typ: type) -> _core.Spec | None:
     return None
 
 
-def compile_spec(typ: Any, _compiling: dict[type, _core.Spec] | None = None) -> _core.Spec:
+def compile_spec(
+    typ: Any,
+    _compiling: dict[type, _core.Spec] | None = None,
+    *,
+    _allow_instance: bool = True,
+) -> _core.Spec:
     """Resolve a Python type annotation into a compiled C Spec."""
     if isinstance(typ, _core.Spec):
         return typ
 
     if isinstance(typ, NewType):
-        return compile_spec(typ.__supertype__, _compiling)
+        return compile_spec(typ.__supertype__, _compiling, _allow_instance=_allow_instance)
 
     try:
         if typ in _PRIMITIVES:
@@ -252,7 +267,7 @@ def compile_spec(typ: Any, _compiling: dict[type, _core.Spec] | None = None) -> 
             if base is object or issubclass(base, enum.Enum):
                 continue
             try:
-                value_spec = compile_spec(base, _compiling)
+                value_spec = compile_spec(base, _compiling, _allow_instance=False)
             except TypeError:
                 continue
             break
@@ -329,5 +344,8 @@ def compile_spec(typ: Any, _compiling: dict[type, _core.Spec] | None = None) -> 
 
     if origin is Union or origin is types.UnionType:
         return _core.spec_union(tuple(compile_spec(arg, _compiling) for arg in args))
+
+    if _allow_instance and _is_supported_instance_type(typ):
+        return _core.spec_instance(typ)
 
     raise TypeError(f"Unsupported type: {typ!r}")

@@ -389,6 +389,9 @@ validate_strict(PyObject *obj, const CastingSpec *spec)
             }
             break;
         }
+        case SPEC_INSTANCE:
+            result = PyObject_IsInstance(obj, spec->data.instance.cls);
+            break;
     }
 
     Py_LeaveRecursiveCall();

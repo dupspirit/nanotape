@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 import re
-from typing import Any, Literal, NamedTuple, TypedDict
+from typing import Any, Generic, Literal, NamedTuple, Protocol, TypedDict, TypeVar
 from uuid import UUID
 
 import pytest
@@ -49,6 +49,14 @@ class Color(Enum):
     RED = "red"
 
 
+class _NonRuntimeProtocol(Protocol):
+    def read(self) -> bytes: ...
+
+
+class _CustomToken:
+    pass
+
+
 def test_cast_default():
     assert cast("abc", int, default=0) == 0
     assert cast("abc", int, Rule.BASIC, default=None) is None
@@ -66,7 +74,7 @@ def test_cast_default():
 
     # Invalid typ still raises TypeError even when default is provided
     with pytest.raises(TypeError):
-        cast(1, range, default=None)
+        cast(1, Sequence[int], default=None)
 
     # default is eagerly and strictly validated (must be None or exact typ)
     with pytest.raises(TypeError):
@@ -105,10 +113,11 @@ def test_obj_typ_keyword_arguments():
 
 
 def test_unsupported_target():
-    with pytest.raises(TypeError):
-        validate(1, range)
-    with pytest.raises(TypeError):
-        cast(1, range)
+    for bad_typ in (callable, object(), Sequence[int], _NonRuntimeProtocol, Generic):
+        with pytest.raises(TypeError):
+            validate(1, bad_typ)
+        with pytest.raises(TypeError):
+            cast(1, bad_typ)
 
 
 def test_error_messages_and_paths():
@@ -377,7 +386,20 @@ def test_api_signature_and_unsupported_targets():
     with pytest.raises(TypeError):
         cast(1)  # type: ignore[call-arg]
 
-    for bad_typ in (range, callable, object(), list[range], dict[str, range], int | range):
+    T = TypeVar("T")
+    for bad_typ in (
+        callable,
+        object(),
+        T,
+        Generic,
+        Protocol,
+        _NonRuntimeProtocol,
+        Sequence[int],
+        Callable[[int], int],
+        list[Sequence[int]],
+        dict[str, _NonRuntimeProtocol],
+        int | _NonRuntimeProtocol,
+    ):
         with pytest.raises(TypeError):
             validate(1, bad_typ)
         with pytest.raises(TypeError):
@@ -414,6 +436,7 @@ def test_error_spec_names_and_paths():
         (date, "date", "x"),
         (time, "time", "x"),
         (timedelta, "timedelta", "x"),
+        (_CustomToken, "_CustomToken", "x"),
     ]
     for typ, label, bad in expected_specs:
         with pytest.raises(ValidationError, match=rf"^Expected {re.escape(label)}, got "):
@@ -440,6 +463,7 @@ def test_error_spec_names_and_paths():
         (UserTD | Coord, "UserTD | Coord"),
         (Decimal | UUID | Path, "Decimal | UUID | Path"),
         (datetime | date | time | timedelta, "datetime | date | time | timedelta"),
+        (_CustomToken | None, "_CustomToken | None"),
     ]
     for typ, label in union_specs:
         with pytest.raises(ValidationError, match=rf"^Expected {re.escape(label)}, got "):

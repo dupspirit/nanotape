@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import abc
+from collections.abc import Callable, Sequence
+import io
+import re
 import sys
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -12,18 +16,24 @@ from typing import (
     Any,
     Dict,
     FrozenSet,
+    Generic,
     List,
     Literal,
+    NamedTuple,
     NewType,
     Optional,
+    Protocol,
     Set,
     Tuple,
+    TypedDict,
+    TypeVar,
     Union,
+    runtime_checkable,
 )
 
 import pytest
 
-from nanotape.casting import Rule, ValidationError, cast, validate
+from nanotape.casting import Caster, Predicate, Rule, ValidationError, cast, validate
 
 UserId = NewType("UserId", int)
 AdminId = NewType("AdminId", UserId)
@@ -488,4 +498,210 @@ def test_enum_to_value(assert_aligned):
     # Single-level unwrap: nested Enum does not recurse indefinitely
     assert cast(NestedEnum.INNER, Color) is Color.RED
     assert_aligned(NestedEnum.INNER, str, Rule.ENUM_TO_VALUE, False)
+
+
+class FakeUploadFile:
+    def __init__(self, filename: str, size: int = 0) -> None:
+        self.filename = filename
+        self.size = size
+
+
+class ExtendedUploadFile(FakeUploadFile):
+    pass
+
+
+@dataclass
+class UploadForm:
+    user_id: int
+    file: FakeUploadFile
+
+
+class UploadTD(TypedDict):
+    user_id: int
+    file: FakeUploadFile
+
+
+class UploadNT(NamedTuple):
+    user_id: int
+    file: FakeUploadFile
+
+
+def test_arbitrary_classes(assert_aligned):
+    class MyList(list):
+        pass
+
+    class BaseReader(abc.ABC):
+        @abc.abstractmethod
+        def read_all(self) -> bytes: ...
+
+    class MemReader(BaseReader):
+        def read_all(self) -> bytes:
+            return b"data"
+
+    @runtime_checkable
+    class ReadableProto(Protocol):
+        def read(self) -> bytes: ...
+
+    class StaticProto(Protocol):
+        def read(self) -> bytes: ...
+
+    T = TypeVar("T")
+
+    class Box(Generic[T]):
+        def __init__(self, item: T) -> None:
+            self.item = item
+
+    upload = FakeUploadFile("photo.png", size=128)
+    sub_upload = ExtendedUploadFile("doc.pdf", size=256)
+    buf = io.BytesIO(b"hello")
+    reader = MemReader()
+    pat = re.compile(r"\d+")
+    rng = range(5)
+
+    # Strict isinstance matching and zero-copy pass-through across all rule presets
+    for rules in (Rule.NONE, Rule.BASIC, Rule.EXTENDED, Rule.UNSAFE, Rule.ALL):
+        assert_aligned(upload, FakeUploadFile, rules, True)
+        assert_aligned(sub_upload, FakeUploadFile, rules, True)
+        assert_aligned("photo.png", FakeUploadFile, rules, False)
+        assert_aligned({"filename": "photo.png"}, FakeUploadFile, rules, False)
+        assert_aligned(None, FakeUploadFile, rules, False)
+        assert cast(upload, FakeUploadFile, rules) is upload
+        assert cast(sub_upload, FakeUploadFile, rules) is sub_upload
+        assert Caster(rules).cast(upload, FakeUploadFile) is upload
+
+        # Stdlib non-primitive classes, ABCs, and @runtime_checkable Protocol
+        assert_aligned(buf, io.BytesIO, rules, True)
+        assert_aligned(buf, io.IOBase, rules, True)
+        assert_aligned(b"hello", io.BytesIO, rules, False)
+        assert_aligned(rng, range, rules, True)
+        assert_aligned([0, 1], range, rules, False)
+        assert_aligned(pat, re.Pattern, rules, True)
+        assert_aligned(reader, BaseReader, rules, True)
+        assert_aligned(buf, ReadableProto, rules, True)
+        assert_aligned("not-readable", ReadableProto, rules, False)
+        assert_aligned(Box(1), Box, rules, True)
+        assert_aligned(1, Box, rules, False)
+
+    # Subclasses of built-in primitives/collections remain strict (no coercion)
+    my_int = MyInt(7)
+    my_list = MyList([1, 2])
+    for rules in (Rule.NONE, Rule.BASIC, Rule.ALL):
+        assert_aligned(my_int, MyInt, rules, True)
+        assert_aligned(7, MyInt, rules, False)
+        assert_aligned("7", MyInt, rules, False)
+        assert cast(my_int, MyInt, rules) is my_int
+
+        assert_aligned(my_list, MyList, rules, True)
+        assert_aligned([1, 2], MyList, rules, False)
+        assert_aligned((1, 2), MyList, rules, False)
+        assert cast(my_list, MyList, rules) is my_list
+
+    # Composition: containers, Union exact-pass precedence, records, NewType, Annotated
+    files = [upload, sub_upload]
+    assert cast(files, list[FakeUploadFile], Rule.BASIC) is files
+    assert cast((upload,), list[FakeUploadFile], Rule.BASIC) == [upload]
+    assert_aligned([upload, "bad"], list[FakeUploadFile], Rule.ALL, False)
+
+    mapping = {"avatar": upload}
+    assert cast(mapping, dict[str, FakeUploadFile], Rule.BASIC) is mapping
+
+    assert cast(upload, FakeUploadFile | None, Rule.BASIC) is upload
+    assert cast(None, FakeUploadFile | None, Rule.BASIC) is None
+    # Exact-pass beats ANY_TO_STR in str | FakeUploadFile under Rule.ALL
+    assert cast(upload, str | FakeUploadFile, Rule.ALL) is upload
+
+    caster = Caster(Rule.BASIC)
+    form = caster.cast({"user_id": "42", "file": upload}, UploadForm)
+    assert form == UploadForm(user_id=42, file=upload)
+    assert form.file is upload
+    assert caster.cast(form, UploadForm) is form
+
+    td_out = caster.cast({"user_id": "42", "file": upload}, UploadTD)
+    assert td_out == {"user_id": 42, "file": upload}
+    assert td_out["file"] is upload
+
+    nt_out = caster.cast(["42", upload], UploadNT)
+    assert nt_out == UploadNT(user_id=42, file=upload)
+    assert nt_out.file is upload
+
+    AvatarFile = NewType("AvatarFile", FakeUploadFile)
+    assert cast(upload, AvatarFile, Rule.BASIC) is upload
+    assert_aligned("bad", AvatarFile, Rule.BASIC, False)
+
+    SmallUpload = Annotated[FakeUploadFile, Predicate(lambda f: f.size <= 200)]
+    assert_aligned(upload, SmallUpload, Rule.NONE, True)
+    assert_aligned(upload, SmallUpload, Rule.BASIC, True)
+    assert_aligned(sub_upload, SmallUpload, Rule.BASIC, False)
+
+    # default= validation
+    fallback = FakeUploadFile("default.bin")
+    assert cast("bad", FakeUploadFile, default=fallback) is fallback
+    assert cast("bad", FakeUploadFile, default=None) is None
+    assert caster.cast("bad", FakeUploadFile, default=fallback) is fallback
+    with pytest.raises(TypeError):
+        cast(upload, FakeUploadFile, default="not-a-file")  # type: ignore[call-overload]
+
+    # Rule.ENUM_TO_VALUE does not unwrap Enum members into arbitrary class targets
+    class UploadPreset(Enum):
+        SAMPLE = upload
+
+    for rules in (Rule.NONE, Rule.ENUM_TO_VALUE, Rule.BASIC, Rule.ALL):
+        assert_aligned(UploadPreset.SAMPLE, FakeUploadFile, rules, False)
+        assert_aligned(UploadPreset.SAMPLE, SmallUpload, rules, False)
+        assert_aligned(UploadPreset.SAMPLE, FakeUploadFile | None, rules, False)
+
+    # Error messages and nested paths
+    with pytest.raises(ValidationError, match=r"^Expected FakeUploadFile, got str \('x'\)$"):
+        cast("x", FakeUploadFile)
+    with pytest.raises(
+        ValidationError, match=r"^At \[1\]: Expected FakeUploadFile, got str \('x'\)$"
+    ):
+        cast([upload, "x"], list[FakeUploadFile])
+    with pytest.raises(
+        ValidationError, match=r"^At file: Expected FakeUploadFile, got str \('x'\)$"
+    ):
+        cast({"user_id": 1, "file": "x"}, UploadForm)
+    with pytest.raises(
+        ValidationError, match=r"^Expected FakeUploadFile \| None, got int \(1\)$"
+    ):
+        cast(1, FakeUploadFile | None)
+
+    # Non-runtime-checkable Protocol, Generic, subscripted custom generics still raise TypeError
+    for bad_typ in (
+        StaticProto,
+        Protocol,
+        Generic,
+        Box[int],
+        Sequence[int],
+        Callable[[int], str],
+        T,
+    ):
+        with pytest.raises(TypeError):
+            validate(upload, bad_typ)
+        with pytest.raises(TypeError):
+            cast(upload, bad_typ)
+        with pytest.raises(TypeError):
+            caster.validate(upload, bad_typ)
+        with pytest.raises(TypeError):
+            caster.cast(upload, bad_typ)
+
+    # Broken __instancecheck__ propagates instead of returning False / ValidationError / default
+    class BrokenMeta(type):
+        def __instancecheck__(cls, instance: object) -> bool:
+            raise RuntimeError("instancecheck-boom")
+
+    class BrokenClass(metaclass=BrokenMeta):
+        pass
+
+    for rules in (Rule.NONE, Rule.BASIC):
+        with pytest.raises(RuntimeError, match="instancecheck-boom"):
+            validate(1, BrokenClass, rules)
+        with pytest.raises(RuntimeError, match="instancecheck-boom"):
+            cast(1, BrokenClass, rules)
+        with pytest.raises(RuntimeError, match="instancecheck-boom"):
+            cast(1, BrokenClass, rules, default=None)
+        with pytest.raises(RuntimeError, match="instancecheck-boom"):
+            Caster(rules).validate(1, BrokenClass)
+        with pytest.raises(RuntimeError, match="instancecheck-boom"):
+            Caster(rules).cast(1, BrokenClass)
 

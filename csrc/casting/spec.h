@@ -34,6 +34,7 @@ typedef enum {
     SPEC_TIME,
     SPEC_TIMEDELTA,
     SPEC_CONSTRAINED,
+    SPEC_INSTANCE,
 } SpecKind;
 
 struct CastingSpec;
@@ -127,6 +128,9 @@ typedef struct CastingSpec {
             PyObject *aux2;  /* (utc_epoch, timedelta_cls) for SPEC_DATETIME */
         } stdlib;
         CastingConstrained constrained;
+        struct {
+            PyObject *cls;
+        } instance;
     } data;
 } CastingSpec;
 
@@ -157,5 +161,6 @@ PyObject *casting_py_spec_namedtuple_new(PyObject *self, PyObject *arg);
 PyObject *casting_py_spec_namedtuple_set_fields(PyObject *self, PyObject *args);
 PyObject *casting_py_spec_stdlib(PyObject *self, PyObject *args);
 PyObject *casting_py_spec_constrained(PyObject *self, PyObject *args);
+PyObject *casting_py_spec_instance(PyObject *self, PyObject *arg);
 
 #endif /* CASTING_SPEC_H */

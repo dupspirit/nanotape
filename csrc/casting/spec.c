@@ -113,6 +113,9 @@ spec_traverse(PyObject *obj, visitproc visit, void *arg)
                 }
             }
             break;
+        case SPEC_INSTANCE:
+            Py_VISIT(self->data.instance.cls);
+            break;
         default:
             break;
     }
@@ -220,6 +223,9 @@ spec_clear(PyObject *obj)
                     Py_CLEAR(self->data.constrained.predicates[i]);
                 }
             }
+            break;
+        case SPEC_INSTANCE:
+            Py_CLEAR(self->data.instance.cls);
             break;
         default:
             break;
@@ -1084,6 +1090,23 @@ casting_py_spec_constrained(PyObject *self, PyObject *args)
     spec->data.constrained.predicates = predicates;
     spec->data.constrained.pred_count = pred_count;
 
+    return (PyObject *)spec;
+}
+
+PyObject *
+casting_py_spec_instance(PyObject *self, PyObject *arg)
+{
+    (void)self;
+    if (!PyType_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "instance typ must be a type");
+        return NULL;
+    }
+    CastingSpec *spec = spec_alloc(SPEC_INSTANCE);
+    if (spec == NULL) {
+        return NULL;
+    }
+    Py_INCREF(arg);
+    spec->data.instance.cls = arg;
     return (PyObject *)spec;
 }
 

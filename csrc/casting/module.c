@@ -56,6 +56,8 @@ static PyMethodDef casting_methods[] = {
      "Create a stdlib primitive Spec."},
     {"spec_constrained", casting_py_spec_constrained, METH_VARARGS,
      "Create a constrained Spec."},
+    {"spec_instance", casting_py_spec_instance, METH_O,
+     "Create a strict instance Spec."},
     {NULL, NULL, 0, NULL},
 };
 

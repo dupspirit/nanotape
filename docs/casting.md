@@ -55,7 +55,7 @@ Subclass of `ValueError` raised by `cast()` and `Caster.cast()` when validation 
 
 ## Supported Types
 
-`nanotape.casting` supports the following native Python types and type annotations:
+`nanotape.casting` supports native Python types, type annotations, and arbitrary runtime classes:
 
 - **Special**: `Any` / `object` (accepts any object unchanged), `None` / `NoneType` (accepts `None` only), `Annotated[T, ...]` (supports [value constraints](#value-constraints); ignores unknown metadata), `NewType` (unwraps to supertype), `Literal[...]` (exact type and value match).
 - **Primitives**: `bool`, `int`, `float`, `complex`, `str`, `bytes`, `bytearray`.
@@ -67,6 +67,7 @@ Subclass of `ValueError` raised by `cast()` and `Caster.cast()` when validation 
   - `TypedDict`: Including `total=False`, `Required` / `NotRequired`, and recursive definitions.
   - `NamedTuple`: Both `typing.NamedTuple` and `collections.namedtuple`, including defaults and recursive definitions.
   - `dataclass`: Including defaults, `kw_only` fields, and recursive definitions.
+- **Arbitrary Classes**: Any other runtime class (e.g., third-party classes such as `fastapi.UploadFile`, stdlib classes like `io.BytesIO` or `re.Pattern`, custom classes, subclasses of built-in primitives/collections, ABCs, or `@runtime_checkable` `Protocol`s). Always validated and cast in strict mode via `isinstance(obj, cls)` with zero-copy pass-through regardless of active `Rule` flags (no coercion, no automatic construction, and no `ENUM_TO_VALUE` unwrapping). Non-type objects, unsupported subscripted generics (e.g., `Sequence[int]`, `Callable[[int], int]`), `typing.Generic`, and non-`@runtime_checkable` `Protocol`s raise `TypeError`.
 
 ## Value Constraints
 
@@ -173,7 +174,7 @@ The **Preset** column indicates which preset introduces each rule. `BASIC` is a 
 | `ITER_TO_DATACLASS` | `EXTENDED` | Any iterable (excl. `str`, `bytes`, `bytearray`, `Mapping`) → dataclass (positional non-`kw_only` fields) |
 | `VALUE_TO_ENUM` | `BASIC` | Member value via `EnumCls(obj)` (for typed enums like `IntEnum`/`StrEnum`, coerces `obj` through the mixin type under active rules first) |
 | `NAME_TO_ENUM` | `EXTENDED` | Member name string via `EnumCls[name]` |
-| `ENUM_TO_VALUE` | `BASIC` | `Enum` member → unwrap `x.value` and cast to target type under active rules |
+| `ENUM_TO_VALUE` | `BASIC` | `Enum` member → unwrap `x.value` and cast to target type under active rules (does not apply to arbitrary non-native classes) |
 | `MAP_TO_NAMEDTUPLE` | `BASIC` | `dict` or `Mapping` → NamedTuple (keyword fields) |
 | `SEQ_TO_NAMEDTUPLE` | `BASIC` | `list` or `tuple` → NamedTuple (positional fields) |
 | `ITER_TO_NAMEDTUPLE` | `EXTENDED` | Any iterable (excl. `str`, `bytes`, `bytearray`, `Mapping`) → NamedTuple (positional fields) |
