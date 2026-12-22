@@ -44,6 +44,10 @@ def test_rule_composition_and_presets():
     assert (Rule.DATETIME_TO_DATE & Rule.UNSAFE) == Rule.DATETIME_TO_DATE
     assert not (Rule.DATETIME_TO_TIME & Rule.EXTENDED)
     assert (Rule.DATETIME_TO_TIME & Rule.UNSAFE) == Rule.DATETIME_TO_TIME
+    assert not (Rule.EMPTY_STR_TO_NONE & Rule.BASIC)
+    assert not (Rule.EMPTY_STR_TO_NONE & Rule.EXTENDED)
+    assert (Rule.EMPTY_STR_TO_NONE & Rule.UNSAFE) == Rule.EMPTY_STR_TO_NONE
+    assert (Rule.EMPTY_STR_TO_NONE & Rule.ALL) == Rule.EMPTY_STR_TO_NONE
     for r in (
         Rule.PATH_TO_STR,
         Rule.DATETIME_TO_STR,
@@ -129,7 +133,7 @@ def test_rule_presets_and_single_source_integrity():
         assert (Rule.BASIC & basic_hi) == basic_hi
         assert (Rule.EXTENDED & basic_hi) == basic_hi
         assert (Rule.UNSAFE & basic_hi) == 0
-    for unsafe_hi in (Rule.DATETIME_TO_DATE, Rule.DATETIME_TO_TIME):
+    for unsafe_hi in (Rule.DATETIME_TO_DATE, Rule.DATETIME_TO_TIME, Rule.EMPTY_STR_TO_NONE):
         assert (Rule.EXTENDED & unsafe_hi) == 0
         assert (Rule.UNSAFE & unsafe_hi) == unsafe_hi
         assert (Rule.ALL & unsafe_hi) == unsafe_hi
@@ -165,6 +169,7 @@ def test_rules_128bit_boundary_and_roundtrip():
     dt = datetime(2026, 12, 4, 15, 30, 0)
     assert cast(dt, date, int(Rule.DATETIME_TO_DATE)) == date(2026, 12, 4)
     assert cast(dt, time, int(Rule.DATETIME_TO_TIME)) == time(15, 30, 0)
+    assert cast("", None, int(Rule.EMPTY_STR_TO_NONE)) is None
     assert cast(42, int, 0) == 42
 
     # Out-of-range and unknown high bits

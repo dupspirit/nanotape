@@ -200,6 +200,107 @@ def test_union_coercion_order_and_nesting(assert_aligned):
     assert nested_float == 3.5 and type(nested_float) is float
 
 
+def test_empty_str_to_none_unions_and_composites(assert_aligned):
+    from decimal import Decimal
+    from pathlib import Path
+    from uuid import UUID
+
+    from nanotape.casting import MinLen
+
+    basic_empty = Rule.BASIC | Rule.EMPTY_STR_TO_NONE
+
+    # Legacy workflow case: int | None / Optional[int] / None | int
+    for opt_int in (int | None, None | int, Optional[int]):
+        assert_aligned("", opt_int, Rule.NONE, False)
+        assert_aligned("", opt_int, Rule.BASIC, False)
+        assert_aligned("", opt_int, Rule.EMPTY_STR_TO_NONE, True)
+        assert_aligned("", opt_int, basic_empty, True)
+        assert cast("", opt_int, Rule.EMPTY_STR_TO_NONE) is None
+        assert cast("", opt_int, basic_empty) is None
+        assert cast("42", opt_int, basic_empty) == 42
+        assert_aligned("42", opt_int, Rule.EMPTY_STR_TO_NONE, False)
+        assert_aligned("   ", opt_int, basic_empty, False)
+
+    # default= validation stays strict under Rule.NONE
+    with pytest.raises(TypeError):
+        cast("bad", int | None, basic_empty, default="")
+
+    # Other common optional types under BASIC | EMPTY_STR_TO_NONE
+    for opt_typ in (
+        float | None,
+        bool | None,
+        Decimal | None,
+        UUID | None,
+        date | None,
+        datetime | None,
+    ):
+        assert_aligned("", opt_typ, basic_empty, True)
+        assert cast("", opt_typ, basic_empty) is None
+
+    # Exact match wins in str | None and None | str; MinLen(1) opts into None fallback
+    for opt_str in (str | None, None | str):
+        assert cast("", opt_str, basic_empty) == ""
+        assert cast("", opt_str, Rule.ALL) == ""
+    NonEmptyStr = Annotated[str, MinLen(1)]
+    assert cast("", NonEmptyStr | None, basic_empty) is None
+    assert cast("hi", NonEmptyStr | None, basic_empty) == "hi"
+    assert_aligned("", NonEmptyStr | None, Rule.BASIC, False)
+
+    # Declared-order precedence when another rule accepts ""
+    assert cast("", Path | None, basic_empty) == Path(".")
+    assert cast("", None | Path, basic_empty) is None
+    assert cast("", Path | None, Rule.EMPTY_STR_TO_NONE) is None
+
+    assert cast("", bytes | None, basic_empty) == b""
+    assert cast("", None | bytes, basic_empty) is None
+    assert cast("", bytes | None, Rule.EMPTY_STR_TO_NONE) is None
+
+    assert cast("", bool | None, Rule.BASIC | Rule.UNSAFE) is False
+    assert cast("", bool | None, basic_empty) is None
+
+    # Literal[None] stays exact-match only
+    assert_aligned("", Literal[None], Rule.EMPTY_STR_TO_NONE, False)
+    assert_aligned("", Literal[None], Rule.ALL, False)
+
+    # ENUM_TO_VALUE chains with EMPTY_STR_TO_NONE
+    class EmptyValEnum(Enum):
+        EMPTY = ""
+
+    assert_aligned(EmptyValEnum.EMPTY, None, Rule.EMPTY_STR_TO_NONE, False)
+    assert_aligned(EmptyValEnum.EMPTY, None, Rule.ENUM_TO_VALUE | Rule.EMPTY_STR_TO_NONE, True)
+    assert cast(EmptyValEnum.EMPTY, None, Rule.ENUM_TO_VALUE | Rule.EMPTY_STR_TO_NONE) is None
+
+    # Containers and records (including copy-on-change semantics)
+    @dataclass
+    class Profile:
+        age: int | None = None
+
+    class ProfileTD(TypedDict):
+        age: int | None
+
+    class ProfileNT(NamedTuple):
+        age: int | None = None
+
+    nums_with_empty = [1, ""]
+    assert cast(nums_with_empty, list[int | None], basic_empty) == [1, None]
+    nums_exact = [1, None]
+    assert cast(nums_exact, list[int | None], basic_empty) is nums_exact
+
+    assert cast({"age": ""}, Profile, basic_empty) == Profile(age=None)
+    p_exact = Profile(age=None)
+    assert cast(p_exact, Profile, basic_empty) is p_exact
+    assert cast(Profile(age=""), Profile, basic_empty) == Profile(age=None)  # type: ignore[arg-type]
+
+    td_in: dict[str, Any] = {"age": ""}
+    td_out = cast(td_in, ProfileTD, basic_empty)
+    assert td_out == {"age": None} and td_out is not td_in
+    td_exact: dict[str, Any] = {"age": None}
+    assert cast(td_exact, ProfileTD, basic_empty) is td_exact
+
+    assert cast([""], ProfileNT, basic_empty) == ProfileNT(age=None)
+    assert cast({"age": ""}, ProfileNT, basic_empty) == ProfileNT(age=None)
+
+
 def test_union_exception_propagation():
     # Pass 1 exception propagates without falling through to later branches (even Any).
     with pytest.raises(RuntimeError, match="eq boom"):

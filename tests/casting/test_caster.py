@@ -103,6 +103,10 @@ def test_caster_immutability_and_repr():
         == "Caster(Rule.BASIC | Rule.FLOAT_TO_INT_TRUNC)"
     )
     assert (
+        repr(Caster(Rule.BASIC | Rule.EMPTY_STR_TO_NONE))
+        == "Caster(Rule.BASIC | Rule.EMPTY_STR_TO_NONE)"
+    )
+    assert (
         repr(Caster(Rule.EXTENDED | Rule.FLOAT_TO_INT_TRUNC))
         == "Caster(Rule.EXTENDED | Rule.FLOAT_TO_INT_TRUNC)"
     )
@@ -307,6 +311,8 @@ def test_caster_alignment_extended_and_exceptions():
         (datetime(2026, 12, 4, 15, 30), time),
         ("PT30S", timedelta),
         (True, int | bool),
+        ("", None),
+        ("", int | None),
         (_FakeUpload("a.txt"), _FakeUpload),
         ("a.txt", _FakeUpload),
         ([_FakeUpload("a.txt")], list[_FakeUpload]),

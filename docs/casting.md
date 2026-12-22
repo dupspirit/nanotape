@@ -57,7 +57,7 @@ Subclass of `ValueError` raised by `cast()` and `Caster.cast()` when validation 
 
 `nanotape.casting` supports native Python types, type annotations, and arbitrary runtime classes:
 
-- **Special**: `Any` / `object` (accepts any object unchanged), `None` / `NoneType` (accepts `None` only), `Annotated[T, ...]` (supports [value constraints](#value-constraints); ignores unknown metadata), `NewType` (unwraps to supertype), `Literal[...]` (exact type and value match).
+- **Special**: `Any` / `object` (accepts any object unchanged), `None` / `NoneType` (accepts `None`, or `""` with `EMPTY_STR_TO_NONE`), `Annotated[T, ...]` (supports [value constraints](#value-constraints); ignores unknown metadata), `NewType` (unwraps to supertype), `Literal[...]` (exact type and value match).
 - **Primitives**: `bool`, `int`, `float`, `complex`, `str`, `bytes`, `bytearray`.
 - **Stdlib Primitives**: `decimal.Decimal`, `uuid.UUID`, `pathlib.Path` / `PurePath`, `datetime.datetime`, `datetime.date`, `datetime.time`, `datetime.timedelta`.
 - **Collections**: `list` / `list[T]`, `tuple` / `tuple[T, ...]` / `tuple[T1, T2]` / `tuple[()]`, `set` / `set[T]`, `frozenset` / `frozenset[T]`, `dict` / `dict[K, V]`.
@@ -100,6 +100,12 @@ All coercion flags are members of `Rule` (`IntFlag`, e.g., `Rule.STR_TO_INT`) an
 ### Rule Table
 
 The **Preset** column indicates which preset introduces each rule. `BASIC` is a subset of `EXTENDED`, while `UNSAFE` is standalone; `ALL` includes every rule.
+
+#### Special Types
+
+| Rule | Preset | Behavior |
+|---|---|---|
+| `EMPTY_STR_TO_NONE` | `UNSAFE` | Empty `str` `""` (length 0; rejects whitespace-only) → `None` |
 
 #### Booleans & Numbers
 
@@ -252,3 +258,7 @@ Mapping, `dataclass`, and `NamedTuple` conversions run before generic iterable-o
 2. `DATACLASS_TO_DICT`
 3. `NAMEDTUPLE_TO_DICT`
 4. `ITER_TO_DICT`
+
+#### `Union` / `Optional`
+
+Because exact matches always run first across all branches, `str | None` (and `None | str`) matches `""` as `str` rather than coercing it to `None` under `EMPTY_STR_TO_NONE` (use `Annotated[str, MinLen(1)] | None` to reject `""` on the `str` branch). In the coercion pass, branches are tried in declared order, so rules that accept `""` (such as `STR_TO_PATH`, `STR_TO_BYTES`, `STR_TO_BYTEARRAY`, `ANY_TO_BOOL`, or `STR_TO_LIST`) match before a later `None` branch (e.g., `Path | None` produces `Path(".")` under `Rule.BASIC | Rule.EMPTY_STR_TO_NONE`, whereas `None | Path` produces `None`).

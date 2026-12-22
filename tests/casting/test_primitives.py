@@ -454,3 +454,51 @@ def test_str_bytes_bytearray_edge_cases(assert_aligned):
     for bad_bin in (3, True, [1, 2], (1, 2)):
         assert_aligned(bad_bin, bytes, Rule.ALL, False)
         assert_aligned(bad_bin, bytearray, Rule.ALL, False)
+
+
+def test_empty_str_to_none(assert_aligned):
+    class MyStr(str):
+        pass
+
+    # Strict / BASIC / EXTENDED reject "" for None / NoneType
+    for rules in (Rule.NONE, Rule.BASIC, Rule.EXTENDED):
+        assert_aligned("", None, rules, False)
+        assert_aligned("", type(None), rules, False)
+        assert_aligned(None, None, rules, True)
+
+    # EMPTY_STR_TO_NONE, UNSAFE, and ALL accept "" (and empty str subclasses) -> None
+    for rules in (Rule.EMPTY_STR_TO_NONE, Rule.UNSAFE, Rule.ALL):
+        assert_aligned("", None, rules, True)
+        assert_aligned("", type(None), rules, True)
+        assert_aligned(MyStr(""), None, rules, True)
+        assert cast("", None, rules) is None
+        assert cast("", type(None), rules) is None
+        assert cast(MyStr(""), None, rules) is None
+
+    # Whitespace-only, non-empty strings, and other empty/falsy values are rejected
+    for bad in (
+        " ",
+        "   ",
+        "\t\n",
+        "\u00a0",
+        MyStr(" "),
+        "none",
+        "None",
+        "null",
+        "0",
+        b"",
+        bytearray(),
+        [],
+        (),
+        {},
+        set(),
+        0,
+        False,
+    ):
+        assert_aligned(bad, None, Rule.EMPTY_STR_TO_NONE, False)
+        assert_aligned(bad, None, Rule.ALL, False)
+
+    with pytest.raises(ValidationError, match=r"^Expected None, got str \(' '\)$"):
+        cast(" ", None, Rule.EMPTY_STR_TO_NONE)
+    with pytest.raises(ValidationError, match=r"^Expected None, got str \(''\)$"):
+        cast("", None, Rule.BASIC)

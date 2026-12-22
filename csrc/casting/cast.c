@@ -525,6 +525,17 @@ casting_cast_spec(PyObject *obj, const CastingSpec *spec,
             if (obj == Py_None) {
                 Py_INCREF(Py_None);
                 result = Py_None;
+            } else if (casting_rules_any(rules, CASTING_R_EMPTY_STR_TO_NONE) &&
+                       PyUnicode_Check(obj)) {
+                Py_ssize_t len = PyUnicode_GetLength(obj);
+                if (len < 0) {
+                    result = NULL;
+                } else if (len == 0) {
+                    Py_INCREF(Py_None);
+                    result = Py_None;
+                } else {
+                    casting_err_set_type(err, "None", obj);
+                }
             } else {
                 casting_err_set_type(err, "None", obj);
             }
