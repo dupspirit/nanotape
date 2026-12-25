@@ -37,6 +37,10 @@ def test_rule_composition_and_presets():
     assert not (Rule.IGNORE_EXTRA_KEYS & Rule.EXTENDED)
     assert not (Rule.IGNORE_EXTRA_KEYS & Rule.UNSAFE)
     assert (Rule.IGNORE_EXTRA_KEYS & Rule.ALL) == Rule.IGNORE_EXTRA_KEYS
+    assert not (Rule.NONE_TO_DEFAULT & Rule.BASIC)
+    assert not (Rule.NONE_TO_DEFAULT & Rule.EXTENDED)
+    assert not (Rule.NONE_TO_DEFAULT & Rule.UNSAFE)
+    assert (Rule.NONE_TO_DEFAULT & Rule.ALL) == Rule.NONE_TO_DEFAULT
     assert not (Rule.TIMESTAMP_LOCAL_TIME & Rule.EXTENDED)
     assert not (Rule.TIMESTAMP_LOCAL_TIME & Rule.UNSAFE)
     assert not (Rule.TIMESTAMP_LOCAL_TIME & Rule.ALL)
@@ -64,7 +68,9 @@ def test_rule_composition_and_presets():
         assert not (r & Rule.BASIC)
         assert (r & Rule.EXTENDED) == r
         assert (r & Rule.UNSAFE) == 0
-    assert Rule.ALL == (Rule.EXTENDED | Rule.UNSAFE | Rule.IGNORE_EXTRA_KEYS)
+    assert Rule.ALL == (
+        Rule.EXTENDED | Rule.UNSAFE | Rule.IGNORE_EXTRA_KEYS | Rule.NONE_TO_DEFAULT
+    )
 
 
 def test_rules_parameter_validation():
@@ -125,8 +131,12 @@ def test_rule_presets_and_single_source_integrity():
     assert (Rule.UNSAFE & Rule.EXTENDED) == 0
     assert (Rule.UNSAFE & Rule.IGNORE_EXTRA_KEYS) == 0
     assert (Rule.EXTENDED & Rule.IGNORE_EXTRA_KEYS) == 0
+    assert (Rule.UNSAFE & Rule.NONE_TO_DEFAULT) == 0
+    assert (Rule.EXTENDED & Rule.NONE_TO_DEFAULT) == 0
     assert (Rule.ALL & Rule.TIMESTAMP_LOCAL_TIME) == 0
-    assert Rule.ALL == (Rule.EXTENDED | Rule.UNSAFE | Rule.IGNORE_EXTRA_KEYS)
+    assert Rule.ALL == (
+        Rule.EXTENDED | Rule.UNSAFE | Rule.IGNORE_EXTRA_KEYS | Rule.NONE_TO_DEFAULT
+    )
 
     # Upper 64-bit word (hi) rules belong to the expected presets
     for basic_hi in (Rule.STR_TO_TIME, Rule.NUMERIC_TO_TIMEDELTA, Rule.STR_TO_TIMEDELTA):
@@ -170,6 +180,7 @@ def test_rules_128bit_boundary_and_roundtrip():
     assert cast(dt, date, int(Rule.DATETIME_TO_DATE)) == date(2026, 12, 4)
     assert cast(dt, time, int(Rule.DATETIME_TO_TIME)) == time(15, 30, 0)
     assert cast("", None, int(Rule.EMPTY_STR_TO_NONE)) is None
+    assert Caster(int(Rule.NONE_TO_DEFAULT)).rules == Rule.NONE_TO_DEFAULT
     assert cast(42, int, 0) == 42
 
     # Out-of-range and unknown high bits

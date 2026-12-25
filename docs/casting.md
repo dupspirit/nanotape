@@ -160,8 +160,8 @@ Subclass of `ValueError` raised by `cast()` and `Caster.cast()` when validation 
   - `Union` / `Optional` / `|`: Runs an exact `Rule.NONE` pass across all branches first, then falls back to declared order with active rules.
   - `Enum`: Including `IntEnum`, `StrEnum`, `Flag`, `IntFlag`.
   - `TypedDict`: Including `total=False`, `Required` / `NotRequired`, and recursive definitions.
-  - `NamedTuple`: Both `typing.NamedTuple` and `collections.namedtuple`, including defaults and recursive definitions.
-  - `dataclass`: Including defaults, `kw_only` fields, and recursive definitions.
+  - `NamedTuple`: Both `typing.NamedTuple` and `collections.namedtuple`, including defaults and recursive definitions. Omitted/defaulted fields are validated strictly (`Rule.NONE`) after construction.
+  - `dataclass`: Including defaults, `kw_only` fields, and recursive definitions. Omitted/defaulted fields are validated strictly (`Rule.NONE`) after construction.
 - **Arbitrary Classes**: Any other runtime class (e.g., third-party classes such as `fastapi.UploadFile`, stdlib classes like `io.BytesIO` or `re.Pattern`, custom classes, subclasses of built-in primitives/collections, ABCs, or `@runtime_checkable` `Protocol`s). Always validated and cast in strict mode via `isinstance(obj, cls)` with zero-copy pass-through regardless of active `Rule` flags (no coercion, no automatic construction, and no `ENUM_TO_VALUE` unwrapping). Non-type objects, unsupported subscripted generics (e.g., `Sequence[int]`, `Callable[[int], int]`), `typing.Generic`, and non-`@runtime_checkable` `Protocol`s raise `TypeError`.
 
 ## Value Constraints
@@ -185,7 +185,7 @@ All coercion flags are members of `Rule` (`IntFlag`, e.g., `Rule.STR_TO_INT`) an
 - **`BASIC`**: Safe, predictable coercions (all `BASIC` rules in the tables below).
 - **`EXTENDED`**: `BASIC` plus all `EXTENDED` rules in the tables below.
 - **`UNSAFE`**: Standalone category mask of all `UNSAFE` rules in the tables below (does not include `BASIC` or `EXTENDED`).
-- **`ALL`**: `EXTENDED | UNSAFE | IGNORE_EXTRA_KEYS` (all defined coercion rules and permissive policy flags; excludes behavioral mode flags such as `TIMESTAMP_LOCAL_TIME`).
+- **`ALL`**: `EXTENDED | UNSAFE | IGNORE_EXTRA_KEYS | NONE_TO_DEFAULT` (all defined coercion rules and permissive policy flags; excludes behavioral mode flags such as `TIMESTAMP_LOCAL_TIME`).
 
 ### Rule Invariants
 
@@ -310,6 +310,7 @@ The **Preset** column indicates which preset introduces each rule. `BASIC` is a 
 | Flag                     | Applies To                                                      | Behavior                                                                                                                                                                                                                                   |
 | ------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `IGNORE_EXTRA_KEYS`    | **TypedDict / dataclass / NamedTuple**                    | Ignore unknown keys in mapping inputs (otherwise rejected first before field validation); included in `ALL`                                                                                                                              |
+| `NONE_TO_DEFAULT`      | **dataclass / NamedTuple**                                | Treat `None` as omitted (falling back to the field default) when the field has a default and does not strictly accept `None` (`Rule.NONE`); applies to mappings, sequences, iterables, and existing instances; omitted/defaulted values are validated strictly (`Rule.NONE`) after construction; included in `ALL` |
 | `TIMESTAMP_LOCAL_TIME` | **`TIMESTAMP_TO_DATETIME` / `DATETIME_TO_TIMESTAMP`** | Convert timestamps to local-aware `datetime` (`utc_dt.astimezone()`) and treat naive `datetime` as local time (aware `datetime` unchanged); **not** included in `ALL`. OS/range errors are reported as `ValidationError` |
 
 ### Rule Precedence
@@ -353,6 +354,10 @@ Mapping, `dataclass`, and `NamedTuple` conversions run before generic iterable-o
 2. `DATACLASS_TO_DICT`
 3. `NAMEDTUPLE_TO_DICT`
 4. `ITER_TO_DICT`
+
+#### `dataclass` / `NamedTuple` (`NONE_TO_DEFAULT`)
+
+`NONE_TO_DEFAULT` checks strict `Rule.NONE` acceptance of `None` before attempting coercions, so on defaulted fields it takes precedence over fallback coercions such as `ANY_TO_STR`, `ANY_TO_BOOL`, and `VALUE_TO_ENUM` (e.g., under `Rule.ALL`, `label: str = "guest"` receives `"guest"` rather than `"None"`). Unknown keys are still rejected first when `IGNORE_EXTRA_KEYS` is off, required fields with `None` fail as type mismatches rather than missing fields, and only literal `None` triggers omission (no chaining from `EMPTY_STR_TO_NONE` or `ENUM_TO_VALUE`). Any omitted/defaulted field value on the constructed record is validated strictly under `Rule.NONE` after `__init__` / `__post_init__`.
 
 #### `Union` / `Optional`
 

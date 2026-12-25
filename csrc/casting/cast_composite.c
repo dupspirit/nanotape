@@ -139,6 +139,126 @@ mapping_get_item(PyObject *mapping, int is_dict, PyObject *key, PyObject **out_v
     return 1;
 }
 
+/* Returns 1 if item is None and should be omitted for the field's default,
+ * 0 otherwise, -1 on Python exception. */
+static int
+should_omit_none_field(PyObject *item, const CastingField *field, CastingRules rules)
+{
+    if (item != Py_None || !field->has_default ||
+        !casting_rules_any(rules, CASTING_R_NONE_TO_DEFAULT)) {
+        return 0;
+    }
+    int accepts_none = casting_validate_spec(Py_None, field->spec, CASTING_RULES_NONE);
+    if (accepts_none < 0) {
+        return -1;
+    }
+    return !accepts_none;
+}
+
+static void
+prefix_default_err(CastingError *err, PyObject *cls)
+{
+    if (err == NULL || !err->failed) {
+        return;
+    }
+    PyObject *cls_name = PyObject_GetAttrString(cls, "__name__");
+    if (cls_name == NULL) {
+        PyErr_Clear();
+        casting_err_prefix_detail(err, "Invalid default on record: ");
+        return;
+    }
+    casting_err_prefix_detail(err, "Invalid default on %S: ", cls_name);
+    Py_DECREF(cls_name);
+}
+
+/* Validate any fields omitted from kwargs on the constructed record strictly
+ * under Rule.NONE so defaulted values always satisfy their field specs.
+ * Returns 1 if valid, 0 if invalid (error set), -1 on Python exception. */
+static int
+validate_omitted_fields(PyObject *cls, PyObject *res, int is_namedtuple, PyObject *kwargs,
+                        const CastingField *fields, Py_ssize_t count,
+                        CastingError *err)
+{
+    if (is_namedtuple && (!PyTuple_Check(res) || PyTuple_Size(res) != count)) {
+        casting_err_set_msg(err, "Constructed NamedTuple has unexpected shape");
+        return 0;
+    }
+
+    for (Py_ssize_t i = 0; i < count; i++) {
+        int in_kwargs = PyDict_Contains(kwargs, fields[i].name);
+        if (in_kwargs < 0) {
+            return -1;
+        }
+        if (in_kwargs) {
+            continue;
+        }
+
+        PyObject *val = NULL;
+        if (is_namedtuple) {
+            val = PyTuple_GetItem(res, i);
+            if (val == NULL) {
+                return -1;
+            }
+            Py_INCREF(val);
+        } else {
+            val = PyObject_GetAttr(res, fields[i].name);
+            if (val == NULL) {
+                if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
+                    PyErr_Clear();
+                    casting_err_set_msg(err, "Missing field %R", fields[i].name);
+                    prefix_default_err(err, cls);
+                    casting_err_push_field(err, fields[i].name);
+                    return 0;
+                }
+                return -1;
+            }
+        }
+
+        int ok = casting_validate_spec(val, fields[i].spec, CASTING_RULES_NONE);
+        if (ok < 0) {
+            Py_DECREF(val);
+            return -1;
+        }
+        if (ok == 0) {
+            if (err != NULL) {
+                PyObject *tmp = casting_cast_spec(val, fields[i].spec, CASTING_RULES_NONE, err);
+                if (tmp != NULL) {
+                    Py_DECREF(tmp);
+                    casting_err_set_spec(err, fields[i].spec, val);
+                } else if (PyErr_Occurred()) {
+                    Py_DECREF(val);
+                    return -1;
+                }
+                prefix_default_err(err, cls);
+                casting_err_push_field(err, fields[i].name);
+            }
+            Py_DECREF(val);
+            return 0;
+        }
+        Py_DECREF(val);
+    }
+    return 1;
+}
+
+static PyObject *
+call_and_validate_record(PyObject *cls, PyObject *kwargs, int is_namedtuple,
+                         int has_omitted, const CastingField *fields,
+                         Py_ssize_t count, CastingError *err)
+{
+    PyObject *res = casting_call_kwargs(cls, kwargs);
+    if (res == NULL) {
+        return NULL;
+    }
+    if (has_omitted) {
+        int ok = validate_omitted_fields(cls, res, is_namedtuple, kwargs, fields, count, err);
+        if (ok <= 0) {
+            Py_DECREF(res);
+            return NULL;
+        }
+    }
+    return res;
+}
+
 static PyObject *
 cast_record_from_container(PyObject *obj, PyObject *cls,
                            const CastingField *fields, Py_ssize_t count,
@@ -146,6 +266,8 @@ cast_record_from_container(PyObject *obj, PyObject *cls,
                            CastingRules map_rule, CastingRules seq_rule,
                            CastingRules iter_rule, CastingError *err)
 {
+    int is_namedtuple = (spec->kind == SPEC_NAMEDTUPLE);
+
     if (casting_rules_any(rules, map_rule)) {
         int is_dict = PyDict_Check(obj);
         int is_mapping = is_dict;
@@ -166,6 +288,7 @@ cast_record_from_container(PyObject *obj, PyObject *cls,
             if (kwargs == NULL) {
                 return NULL;
             }
+            int has_omitted = 0;
             for (Py_ssize_t i = 0; i < count; i++) {
                 PyObject *item = NULL;
                 int found = mapping_get_item(obj, is_dict, fields[i].name, &item);
@@ -180,6 +303,18 @@ cast_record_from_container(PyObject *obj, PyObject *cls,
                                           "Missing required field %R", fields[i].name);
                         return NULL;
                     }
+                    has_omitted = 1;
+                    continue;
+                }
+                int omit = should_omit_none_field(item, &fields[i], rules);
+                if (omit < 0) {
+                    Py_DECREF(item);
+                    Py_DECREF(kwargs);
+                    return NULL;
+                }
+                if (omit) {
+                    Py_DECREF(item);
+                    has_omitted = 1;
                     continue;
                 }
                 PyObject *casted = casting_cast_spec(item, fields[i].spec, rules, err);
@@ -196,7 +331,8 @@ cast_record_from_container(PyObject *obj, PyObject *cls,
                 }
                 Py_DECREF(casted);
             }
-            PyObject *res = casting_call_kwargs(cls, kwargs);
+            PyObject *res = call_and_validate_record(
+                cls, kwargs, is_namedtuple, has_omitted, fields, count, err);
             Py_DECREF(kwargs);
             return res;
         }
@@ -210,6 +346,7 @@ cast_record_from_container(PyObject *obj, PyObject *cls,
         if (kwargs == NULL) {
             return NULL;
         }
+        int has_omitted = 0;
         Py_ssize_t pos_idx = 0;
         for (Py_ssize_t i = 0; i < count; i++) {
             if (fields[i].kw_only) {
@@ -219,6 +356,7 @@ cast_record_from_container(PyObject *obj, PyObject *cls,
                         err, "Missing required keyword-only field %R", fields[i].name);
                     return NULL;
                 }
+                has_omitted = 1;
                 continue;
             }
             if (pos_idx < seq_len) {
@@ -229,6 +367,18 @@ cast_record_from_container(PyObject *obj, PyObject *cls,
                     return NULL;
                 }
                 Py_INCREF(item);
+                int omit = should_omit_none_field(item, &fields[i], rules);
+                if (omit < 0) {
+                    Py_DECREF(item);
+                    Py_DECREF(kwargs);
+                    return NULL;
+                }
+                if (omit) {
+                    Py_DECREF(item);
+                    pos_idx++;
+                    has_omitted = 1;
+                    continue;
+                }
                 PyObject *casted = casting_cast_spec(item, fields[i].spec, rules, err);
                 Py_DECREF(item);
                 if (casted == NULL) {
@@ -247,6 +397,8 @@ cast_record_from_container(PyObject *obj, PyObject *cls,
                 Py_DECREF(kwargs);
                 casting_err_set_msg(err, "Missing required field %R", fields[i].name);
                 return NULL;
+            } else {
+                has_omitted = 1;
             }
         }
         if (pos_idx < seq_len) {
@@ -256,7 +408,8 @@ cast_record_from_container(PyObject *obj, PyObject *cls,
                 seq_len, pos_idx);
             return NULL;
         }
-        PyObject *res = casting_call_kwargs(cls, kwargs);
+        PyObject *res = call_and_validate_record(
+            cls, kwargs, is_namedtuple, has_omitted, fields, count, err);
         Py_DECREF(kwargs);
         return res;
     }
@@ -276,6 +429,7 @@ cast_record_from_container(PyObject *obj, PyObject *cls,
             return NULL;
         }
         int exhausted = 0;
+        int has_omitted = 0;
         Py_ssize_t pos_count = 0;
         for (Py_ssize_t i = 0; i < count; i++) {
             if (fields[i].kw_only) {
@@ -286,6 +440,7 @@ cast_record_from_container(PyObject *obj, PyObject *cls,
                         err, "Missing required keyword-only field %R", fields[i].name);
                     return NULL;
                 }
+                has_omitted = 1;
                 continue;
             }
             PyObject *item = exhausted ? NULL : PyIter_Next(iter);
@@ -302,6 +457,20 @@ cast_record_from_container(PyObject *obj, PyObject *cls,
                     casting_err_set_msg(err, "Missing required field %R", fields[i].name);
                     return NULL;
                 }
+                has_omitted = 1;
+                continue;
+            }
+            int omit = should_omit_none_field(item, &fields[i], rules);
+            if (omit < 0) {
+                Py_DECREF(item);
+                Py_DECREF(kwargs);
+                Py_DECREF(iter);
+                return NULL;
+            }
+            if (omit) {
+                Py_DECREF(item);
+                pos_count++;
+                has_omitted = 1;
                 continue;
             }
             PyObject *casted = casting_cast_spec(item, fields[i].spec, rules, err);
@@ -338,7 +507,8 @@ cast_record_from_container(PyObject *obj, PyObject *cls,
             }
         }
         Py_DECREF(iter);
-        PyObject *res = casting_call_kwargs(cls, kwargs);
+        PyObject *res = call_and_validate_record(
+            cls, kwargs, is_namedtuple, has_omitted, fields, count, err);
         Py_DECREF(kwargs);
         return res;
     }
@@ -365,6 +535,7 @@ casting_cast_dataclass(PyObject *obj, const CastingSpec *spec,
             return NULL;
         }
         int changed = 0;
+        int has_omitted = 0;
         for (Py_ssize_t i = 0; i < count; i++) {
             PyObject *attr = PyObject_GetAttr(obj, fields[i].name);
             if (attr == NULL) {
@@ -374,6 +545,18 @@ casting_cast_dataclass(PyObject *obj, const CastingSpec *spec,
                     casting_err_set_msg(err, "Missing field %R", fields[i].name);
                 }
                 return NULL;
+            }
+            int omit = should_omit_none_field(attr, &fields[i], rules);
+            if (omit < 0) {
+                Py_DECREF(attr);
+                Py_DECREF(kwargs);
+                return NULL;
+            }
+            if (omit) {
+                Py_DECREF(attr);
+                changed = 1;
+                has_omitted = 1;
+                continue;
             }
             PyObject *casted = casting_cast_spec(attr, fields[i].spec, rules, err);
             if (casted == NULL) {
@@ -398,7 +581,8 @@ casting_cast_dataclass(PyObject *obj, const CastingSpec *spec,
             Py_INCREF(obj);
             return obj;
         }
-        PyObject *res = casting_call_kwargs(cls, kwargs);
+        PyObject *res = call_and_validate_record(
+            cls, kwargs, 0, has_omitted, fields, count, err);
         Py_DECREF(kwargs);
         return res;
     }
@@ -663,11 +847,22 @@ casting_cast_namedtuple(PyObject *obj, const CastingSpec *spec,
             return NULL;
         }
         int changed = 0;
+        int has_omitted = 0;
         for (Py_ssize_t i = 0; i < count; i++) {
             PyObject *item = PyTuple_GetItem(obj, i);
             if (item == NULL) {
                 Py_DECREF(kwargs);
                 return NULL;
+            }
+            int omit = should_omit_none_field(item, &fields[i], rules);
+            if (omit < 0) {
+                Py_DECREF(kwargs);
+                return NULL;
+            }
+            if (omit) {
+                changed = 1;
+                has_omitted = 1;
+                continue;
             }
             PyObject *casted = casting_cast_spec(item, fields[i].spec, rules, err);
             if (casted == NULL) {
@@ -690,7 +885,8 @@ casting_cast_namedtuple(PyObject *obj, const CastingSpec *spec,
             Py_INCREF(obj);
             return obj;
         }
-        PyObject *res = casting_call_kwargs(cls, kwargs);
+        PyObject *res = call_and_validate_record(
+            cls, kwargs, 1, has_omitted, fields, count, err);
         Py_DECREF(kwargs);
         return res;
     }

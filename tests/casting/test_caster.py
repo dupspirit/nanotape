@@ -278,6 +278,15 @@ def test_caster_high_bits_and_repr_decomposition():
         == "Caster(Rule.BASIC | Rule.IGNORE_EXTRA_KEYS)"
     )
     assert (
+        repr(Caster(Rule.BASIC | Rule.NONE_TO_DEFAULT))
+        == "Caster(Rule.BASIC | Rule.NONE_TO_DEFAULT)"
+    )
+    assert (
+        repr(Caster(Rule.EXTENDED | Rule.NONE_TO_DEFAULT))
+        == "Caster(Rule.EXTENDED | Rule.NONE_TO_DEFAULT)"
+    )
+    assert Caster(Rule.NONE_TO_DEFAULT).rule_names == ("NONE_TO_DEFAULT",)
+    assert (
         repr(Caster((Rule.STR_TO_TIMEDELTA, Rule.INT_TO_BOOL)))
         == "Caster(Rule.INT_TO_BOOL | Rule.STR_TO_TIMEDELTA)"
     )
@@ -298,6 +307,9 @@ def test_caster_alignment_extended_and_exceptions():
         ((("a", "1"),), dict[str, int]),
         ({"name": "Alice", "age": "30", "extra": 1}, UserTD),
         ({"x": "1", "y": "2", "extra": 3}, Coord),
+        ({"x": "1", "y": None}, Coord),
+        ({"a": 1, "b": None}, Pair),
+        (Pair(1, None), Pair),  # type: ignore[arg-type]
         ("RED", Color),
         ("red", Color),
         (1, Literal[1]),
@@ -323,6 +335,7 @@ def test_caster_alignment_extended_and_exceptions():
         Rule.EXTENDED,
         Rule.UNSAFE,
         Rule.BASIC | Rule.IGNORE_EXTRA_KEYS,
+        Rule.BASIC | Rule.NONE_TO_DEFAULT,
         Rule.EXTENDED | Rule.UNSAFE,
         Rule.ALL,
     )

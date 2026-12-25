@@ -54,6 +54,7 @@ void casting_err_clear(CastingError *err);
 void casting_err_set_type(CastingError *err, const char *expected, PyObject *obj);
 void casting_err_set_spec(CastingError *err, const CastingSpec *spec, PyObject *obj);
 void casting_err_set_msg(CastingError *err, const char *fmt, ...);
+void casting_err_prefix_detail(CastingError *err, const char *fmt, ...);
 
 /* Unwind path step pushers (no-op when err == NULL or !err->failed). */
 void casting_err_push_index(CastingError *err, Py_ssize_t index);

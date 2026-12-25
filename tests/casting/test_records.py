@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from collections import namedtuple
 from dataclasses import InitVar, dataclass, field
+from enum import Enum
 import sys
 from types import MappingProxyType
-from typing import Any, ClassVar, NamedTuple, TypedDict
+from typing import Annotated, Any, ClassVar, Literal, NamedTuple, TypedDict
 
 import pytest
 
-from nanotape.casting import Rule, ValidationError, cast, validate
+from nanotape.casting import Gt, MaxLen, Predicate, Rule, ValidationError, cast, validate
 
 
 @dataclass
@@ -546,4 +547,337 @@ def test_namedtuple_to_dict_and_typeddict(assert_aligned):
         UserTD,
         Rule.NAMEDTUPLE_TO_DICT | Rule.IGNORE_EXTRA_KEYS,
     ) == {"name": "Bob", "age": 25}
+
+
+class _NullableValEnum(Enum):
+    EMPTY = None
+    ACTIVE = "active"
+
+
+def _pred_boom(_v: Any) -> bool:
+    raise RuntimeError("pred-boom")
+
+
+@dataclass
+class _BadNoneDefault:
+    id: int
+    score: int = None  # type: ignore[assignment]
+
+
+def test_none_to_default_dataclass_and_namedtuple(assert_aligned):
+    @dataclass
+    class User:
+        id: int
+        privileges: list[str] = field(default_factory=list)
+        role: str = field(default="member", kw_only=True)
+
+    @dataclass
+    class Row:
+        a: int
+        b: int = 10
+        c: int = 20
+
+    @dataclass
+    class NullableFields:
+        opt: list[str] | None = field(default_factory=list)
+        anything: Any = "default"
+        lit_none: Literal[None, "a"] = "a"
+        lit_str: Literal["a", "b"] = "a"
+
+    @dataclass
+    class ConstrainedFields:
+        tags: Annotated[list[str], MaxLen(5)] = field(default_factory=list)
+        non_null_any: Annotated[Any, Predicate(lambda v: v is not None)] = "fallback"
+
+    @dataclass
+    class PrecedenceDC:
+        label: str = "guest"
+        enabled: bool = True
+
+    @dataclass
+    class EnumFieldDC:
+        status: _NullableValEnum = _NullableValEnum.ACTIVE
+
+    class RowNT(NamedTuple):
+        a: int
+        b: int = 10
+        c: int = 20
+
+    class OptionalTD(TypedDict, total=False):
+        id: int
+        privileges: list[str]
+
+    basic_ntd = Rule.BASIC | Rule.NONE_TO_DEFAULT
+    ext_ntd = Rule.EXTENDED | Rule.NONE_TO_DEFAULT
+
+    # Off in NONE, BASIC, EXTENDED, UNSAFE; on with NONE_TO_DEFAULT and ALL
+    for off_rules in (Rule.NONE, Rule.BASIC, Rule.EXTENDED, Rule.UNSAFE):
+        assert_aligned({"id": 1, "privileges": None}, User, off_rules, False)
+        assert_aligned([1, None], Row, off_rules, False)
+        assert_aligned(User(1, None), User, off_rules, False)  # type: ignore[arg-type]
+        assert_aligned(Coord(1, None), Coord, off_rules, False)  # type: ignore[arg-type]
+
+    # Mapping inputs (dict & MappingProxyType) + kw_only + fresh default_factory per call
+    u1 = cast({"id": "1", "privileges": None, "role": None}, User, basic_ntd)
+    u2 = cast(MappingProxyType({"id": 2, "privileges": None}), User, basic_ntd)
+    assert u1 == User(1, [], role="member")
+    assert u2 == User(2, [], role="member")
+    assert u1.privileges is not u2.privileges
+    assert validate(u1, User) is True
+    assert_aligned({"id": 1, "privileges": None, "role": None}, User, basic_ntd, True)
+    assert_aligned({"id": 1, "privileges": None}, User, Rule.ALL, True)
+
+    # Sequence & iterable inputs including middle positional None and arity checks
+    assert cast([1, None, 3], Row, basic_ntd) == Row(1, 10, 3)
+    assert cast((1, None), Row, basic_ntd) == Row(1, 10, 20)
+    assert cast((x for x in (1, None, 3)), Row, ext_ntd) == Row(1, 10, 3)
+    assert_aligned([1, None, 3, 4], Row, basic_ntd, False)
+    assert_aligned((x for x in (1, None, 3, 4)), Row, ext_ntd, False)
+
+    # NamedTuple: mapping, sequence, iterable, and dirty/clean instances
+    assert cast({"a": "1", "b": None}, RowNT, basic_ntd) == RowNT(1, 10, 20)
+    assert cast(MappingProxyType({"a": 1, "b": None, "c": None}), RowNT, basic_ntd) == RowNT(
+        1, 10, 20
+    )
+    assert cast([1, None, 3], RowNT, basic_ntd) == RowNT(1, 10, 3)
+    assert cast((1, None), RowNT, basic_ntd) == RowNT(1, 10, 20)
+    assert cast((x for x in (1, None, 3)), RowNT, ext_ntd) == RowNT(1, 10, 3)
+    assert_aligned([1, None, 3, 4], RowNT, basic_ntd, False)
+    assert cast(Coord(1, None), Coord, Rule.NONE_TO_DEFAULT) == Coord(1, 0)  # type: ignore[arg-type]
+    assert_aligned(Coord(1, None), Coord, Rule.NONE_TO_DEFAULT, True)  # type: ignore[arg-type]
+    clean_coord = Coord(1, 2)
+    assert cast(clean_coord, Coord, Rule.NONE_TO_DEFAULT) is clean_coord
+
+    # Dirty dataclass instance works with NONE_TO_DEFAULT alone; clean instance preserves identity
+    dirty_user = User(1, None, role=None)  # type: ignore[arg-type]
+    fixed_user = cast(dirty_user, User, Rule.NONE_TO_DEFAULT)
+    assert fixed_user == User(1, [], role="member")
+    assert validate(fixed_user, User) is True
+    assert cast(fixed_user, User, Rule.NONE_TO_DEFAULT) is fixed_user
+    assert_aligned(dirty_user, User, Rule.NONE_TO_DEFAULT, True)
+
+    # Fields that strictly accept None preserve None; non-nullable Literal omits None
+    nf = cast(
+        {"opt": None, "anything": None, "lit_none": None, "lit_str": None},
+        NullableFields,
+        basic_ntd,
+    )
+    assert nf == NullableFields(opt=None, anything=None, lit_none=None, lit_str="a")
+
+    # Untyped collections.namedtuple fields default to Any (accepts None), so None is preserved
+    assert cast([1, None], LegacyPair, basic_ntd) == LegacyPair(1, None)
+    assert cast(LegacyPair(1, None), LegacyPair, Rule.NONE_TO_DEFAULT) == LegacyPair(1, None)
+
+    # Annotated constraints: rejected None omits to default; predicate exceptions propagate
+    assert cast({"tags": None, "non_null_any": None}, ConstrainedFields, basic_ntd) == (
+        ConstrainedFields([], "fallback")
+    )
+
+    @dataclass
+    class ExplodingPredDC:
+        x: Annotated[Any, Predicate(_pred_boom)] = "ok"
+
+    with pytest.raises(RuntimeError, match="pred-boom"):
+        cast({"x": None}, ExplodingPredDC, basic_ntd)
+
+    # Required fields without defaults fail with type mismatch (not missing required field)
+    assert_aligned({"id": None}, User, basic_ntd, False)
+    with pytest.raises(ValidationError, match=r"At id: Expected int, got NoneType"):
+        cast({"id": None}, User, basic_ntd)
+    assert_aligned([None], Row, basic_ntd, False)
+    assert_aligned(User(None, []), User, Rule.NONE_TO_DEFAULT, False)  # type: ignore[arg-type]
+
+    # Precedence: NONE_TO_DEFAULT beats ANY_TO_STR, ANY_TO_BOOL, and VALUE_TO_ENUM
+    assert cast({"label": None, "enabled": None}, PrecedenceDC, Rule.ALL) == PrecedenceDC(
+        label="guest", enabled=True
+    )
+    assert cast(
+        {"label": None, "enabled": None},
+        PrecedenceDC,
+        Rule.BASIC | Rule.UNSAFE | Rule.NONE_TO_DEFAULT,
+    ) == PrecedenceDC(label="guest", enabled=True)
+    assert cast({"status": None}, EnumFieldDC, basic_ntd) == EnumFieldDC(_NullableValEnum.ACTIVE)
+
+    # Extra keys still rejected first when IGNORE_EXTRA_KEYS is off (even if value is None)
+    with pytest.raises(ValidationError, match=r"Unexpected key 'extra'"):
+        cast({"id": 1, "extra": None}, User, basic_ntd)
+    assert cast(
+        {"id": 1, "privileges": None, "extra": None},
+        User,
+        basic_ntd | Rule.IGNORE_EXTRA_KEYS,
+    ) == User(1, [], role="member")
+
+    # No multi-hop chaining from EMPTY_STR_TO_NONE or ENUM_TO_VALUE
+    assert_aligned(
+        {"id": 1, "privileges": ""},
+        User,
+        basic_ntd | Rule.EMPTY_STR_TO_NONE,
+        False,
+    )
+    assert_aligned(
+        {"a": 1, "b": _NullableValEnum.EMPTY},
+        Row,
+        basic_ntd,
+        False,
+    )
+
+    # TypedDict is unaffected by NONE_TO_DEFAULT
+    assert_aligned({"id": 1, "privileges": None}, OptionalTD, basic_ntd, False)
+    assert_aligned({"id": 1, "privileges": None}, OptionalTD, Rule.ALL, False)
+
+
+def test_record_omitted_default_strict_validation(assert_aligned):
+    @dataclass
+    class BadStrDefault:
+        id: int
+        score: int = "42"  # type: ignore[assignment]
+
+    @dataclass
+    class BadFactoryDefault:
+        id: int
+        tags: list[str] = field(default_factory=lambda: None)  # type: ignore[assignment,return-value]
+
+    @dataclass
+    class BadKwOnlyDefault:
+        id: int
+        score: int = field(default=None, kw_only=True)  # type: ignore[assignment]
+
+    @dataclass
+    class BadConstraintDefault:
+        id: int
+        count: Annotated[int, Gt(0)] = 0
+
+    @dataclass
+    class BadListDefault:
+        id: int
+        tags: list[str] = field(default_factory=lambda: [123])  # type: ignore[list-item]
+
+    @dataclass
+    class OuterBad:
+        inner: _BadNoneDefault
+
+    @dataclass
+    class ComputedSentinel:
+        id: int
+        slug: str = None  # type: ignore[assignment]
+
+        def __post_init__(self) -> None:
+            if self.slug is None:
+                self.slug = f"user-{self.id}"
+
+    @dataclass
+    class DeletingPostInit:
+        id: int
+        score: int = field(default_factory=lambda: 1)
+
+        def __post_init__(self) -> None:
+            del self.score
+
+    class BadNT(NamedTuple):
+        id: int
+        score: int = None  # type: ignore[assignment]
+
+    basic_ntd = Rule.BASIC | Rule.NONE_TO_DEFAULT
+    ext_ntd = Rule.EXTENDED | Rule.NONE_TO_DEFAULT
+
+    # Mistyped None default rejected consistently on omission, NONE_TO_DEFAULT, and dirty instance
+    for payload, rules in (
+        ({"id": 1}, Rule.BASIC),
+        ({"id": 1}, basic_ntd),
+        ({"id": 1, "score": None}, basic_ntd),
+        ([1], Rule.BASIC),
+        ([1, None], basic_ntd),
+        ((1,), Rule.BASIC),
+        ((1, None), basic_ntd),
+        (_BadNoneDefault(1, None), Rule.NONE_TO_DEFAULT),  # type: ignore[arg-type]
+    ):
+        assert_aligned(payload, _BadNoneDefault, rules, False)
+        with pytest.raises(
+            ValidationError,
+            match=r"At score: Invalid default on _BadNoneDefault: Expected int, got NoneType",
+        ):
+            cast(payload, _BadNoneDefault, rules)
+
+    assert_aligned((x for x in (1,)), _BadNoneDefault, Rule.EXTENDED, False)
+    assert_aligned((x for x in (1, None)), _BadNoneDefault, ext_ntd, False)
+
+    # Valid explicit values on classes with mistyped defaults still succeed
+    valid_bad = _BadNoneDefault(1, 99)
+    assert_aligned(valid_bad, _BadNoneDefault, Rule.NONE, True)
+    assert cast(valid_bad, _BadNoneDefault, Rule.NONE_TO_DEFAULT) is valid_bad
+    assert cast({"id": "1", "score": "99"}, _BadNoneDefault, basic_ntd) == valid_bad
+
+    # Mistyped coercible str default is NOT coerced; rejected strictly under Rule.NONE
+    assert_aligned({"id": 1}, BadStrDefault, Rule.BASIC, False)
+    assert_aligned({"id": 1, "score": None}, BadStrDefault, basic_ntd, False)
+    with pytest.raises(
+        ValidationError,
+        match=r"At score: Invalid default on BadStrDefault: Expected int, got str",
+    ):
+        cast({"id": 1}, BadStrDefault)
+
+    # Mistyped default_factory, kw_only default, nested default container, and constraint default
+    assert_aligned({"id": 1}, BadFactoryDefault, Rule.BASIC, False)
+    assert_aligned({"id": 1, "tags": None}, BadFactoryDefault, basic_ntd, False)
+    assert_aligned([1], BadKwOnlyDefault, Rule.BASIC, False)
+    assert_aligned({"id": 1}, BadKwOnlyDefault, Rule.BASIC, False)
+    assert_aligned({"id": 1, "score": None}, BadKwOnlyDefault, basic_ntd, False)
+    assert_aligned({"id": 1}, BadListDefault, Rule.BASIC, False)
+    with pytest.raises(
+        ValidationError,
+        match=r"At tags\[0\]: Invalid default on BadListDefault: Expected str, got int \(123\)",
+    ):
+        cast({"id": 1}, BadListDefault)
+    assert_aligned({"id": 1}, BadConstraintDefault, Rule.BASIC, False)
+    assert_aligned({"id": 1, "count": None}, BadConstraintDefault, basic_ntd, False)
+    with pytest.raises(
+        ValidationError,
+        match=r"At count: Invalid default on BadConstraintDefault: Value 0 must be > 0",
+    ):
+        cast({"id": 1, "count": None}, BadConstraintDefault, basic_ntd)
+
+    # Nested error path formatting
+    with pytest.raises(
+        ValidationError,
+        match=r"At inner\.score: Invalid default on _BadNoneDefault: Expected int, got NoneType",
+    ):
+        cast({"inner": {"id": 1}}, OuterBad)
+
+    # NamedTuple with mistyped default
+    for payload, rules in (
+        ({"id": 1}, Rule.BASIC),
+        ({"id": 1, "score": None}, basic_ntd),
+        ([1], Rule.BASIC),
+        ([1, None], basic_ntd),
+        (BadNT(1, None), Rule.NONE_TO_DEFAULT),  # type: ignore[arg-type]
+    ):
+        assert_aligned(payload, BadNT, rules, False)
+        with pytest.raises(
+            ValidationError,
+            match=r"At score: Invalid default on BadNT: Expected int, got NoneType",
+        ):
+            cast(payload, BadNT, rules)
+    assert cast({"id": 1, "score": 5}, BadNT) == BadNT(1, 5)
+
+    # __post_init__ sentinel resolving None -> valid str succeeds and converges
+    for payload, rules in (
+        ({"id": 1}, Rule.BASIC),
+        ({"id": 1, "slug": None}, basic_ntd),
+        ([1], Rule.BASIC),
+        ([1, None], basic_ntd),
+        (ComputedSentinel(1, None), Rule.NONE_TO_DEFAULT),  # type: ignore[arg-type]
+    ):
+        assert_aligned(payload, ComputedSentinel, rules, True)
+        res = cast(payload, ComputedSentinel, rules)
+        assert res == ComputedSentinel(1, "user-1")
+        assert validate(res, ComputedSentinel) is True
+        assert cast(res, ComputedSentinel, Rule.NONE_TO_DEFAULT) is res
+
+    # __post_init__ deleting an omitted init field fails cleanly with structural default error
+    assert_aligned({"id": 1}, DeletingPostInit, Rule.BASIC, False)
+    with pytest.raises(
+        ValidationError,
+        match=r"At score: Invalid default on DeletingPostInit: Missing field 'score'",
+    ):
+        cast({"id": 1}, DeletingPostInit)
 

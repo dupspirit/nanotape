@@ -233,6 +233,8 @@ class Rule(IntFlag):
     """[UNSAFE] Empty str '' (length 0; rejects whitespace-only) -> None."""
     TIMESTAMP_LOCAL_TIME = ...
     """Policy flag: use local time instead of UTC for TIMESTAMP_TO_DATETIME and DATETIME_TO_TIMESTAMP (not in ALL)."""
+    NONE_TO_DEFAULT = ...
+    """Policy flag: treat None as omitted (using the field default) on dataclass and NamedTuple fields with defaults that do not strictly accept None. [ALL]"""
 
     NONE = ...
     """Exact types only (strict mode)."""
@@ -243,7 +245,7 @@ class Rule(IntFlag):
     UNSAFE = ...
     """Standalone mask of lossy or permissive coercions (does not include BASIC or EXTENDED)."""
     ALL = ...
-    """Rule.EXTENDED | Rule.UNSAFE | Rule.IGNORE_EXTRA_KEYS (excludes mode policy flags like TIMESTAMP_LOCAL_TIME)."""
+    """Rule.EXTENDED | Rule.UNSAFE | Rule.IGNORE_EXTRA_KEYS | Rule.NONE_TO_DEFAULT (excludes mode policy flags like TIMESTAMP_LOCAL_TIME)."""
 
 
 def validate(obj: object, typ: Any, rules: RulesInput = ...) -> bool:

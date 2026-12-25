@@ -546,6 +546,43 @@ format_detail(const CastingError *err)
 }
 
 void
+casting_err_prefix_detail(CastingError *err, const char *fmt, ...)
+{
+    if (err == NULL || !err->failed) {
+        return;
+    }
+    PyObject *detail = format_detail(err);
+    if (detail == NULL) {
+        PyErr_Clear();
+        return;
+    }
+
+    va_list args;
+    va_start(args, fmt);
+    PyObject *prefix = PyUnicode_FromFormatV(fmt, args);
+    va_end(args);
+    if (prefix == NULL) {
+        PyErr_Clear();
+        Py_DECREF(detail);
+        return;
+    }
+
+    PyObject *combined = PyUnicode_FromFormat("%U%U", prefix, detail);
+    Py_DECREF(prefix);
+    Py_DECREF(detail);
+    if (combined == NULL) {
+        PyErr_Clear();
+        return;
+    }
+
+    err->expected = NULL;
+    Py_CLEAR(err->expected_obj);
+    Py_CLEAR(err->obj);
+    Py_XDECREF(err->message);
+    err->message = combined;
+}
+
+void
 casting_err_raise(CastingError *err)
 {
     if (err == NULL || !err->failed) {
